@@ -13,6 +13,8 @@ from archon.core import db
 from archon.core.config import get_settings
 from archon.finance.api import router as finance_router
 from archon.finance.errors import FinanceError
+from archon.marketing.api import router as marketing_router
+from archon.marketing.errors import MarketingError
 
 
 def require_api_key(x_api_key: str | None = Header(None)) -> None:
@@ -34,11 +36,16 @@ def create_app() -> FastAPI:
     async def finance_error(_request: Request, exc: FinanceError):
         return JSONResponse({"error": type(exc).__name__, "detail": str(exc)}, status_code=exc.status_code)
 
+    @app.exception_handler(MarketingError)
+    async def marketing_error(_request: Request, exc: MarketingError):
+        return JSONResponse({"error": type(exc).__name__, "detail": str(exc)}, status_code=exc.status_code)
+
     @app.get("/health")
     def health():
         return {"status": "ok"}
 
     app.include_router(finance_router, dependencies=[Depends(require_api_key)])
+    app.include_router(marketing_router, dependencies=[Depends(require_api_key)])
     return app
 
 

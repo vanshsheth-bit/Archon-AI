@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from archon.core.config import get_settings
 from archon.finance import gst_returns, ledger, reports
+from archon.finance.errors import FinanceError
 from archon.finance.models import Business
 from archon.finance.money import ZERO, fy_start, inr, q
 
@@ -79,12 +80,19 @@ def snapshot(session: Session, business: Business, as_of: date | None = None) ->
     }
 
 
-def affordability(session: Session, business: Business, amount, purpose: str = "", as_of: date | None = None) -> dict:
-    """Can the business spend `amount` now? Keeps statutory dues and an expense reserve untouched."""
+def affordability(session: Session, business: Business, amount, purpose: str = "", as_of: date | None = None,
+                  other_commitments: dict[str, Decimal] | None = None) -> dict:
+    """Can the business spend `amount` now? Keeps statutory dues and an expense reserve untouched.
+
+    `other_commitments` lets other departments add cash they have already promised (e.g. the unspent
+    budget of live ad campaigns), so two requests can't each be approved against the same rupees.
+    """
     as_of = as_of or date.today()
     amount = q(amount)
+    if amount <= 0:
+        raise FinanceError("Amount to check must be positive")
     cash = reports.cash_balance(session, business.id, as_of)
-    obligations = _obligations(session, business.id)
+    obligations = {**_obligations(session, business.id), **(other_commitments or {})}
     committed = sum(obligations.values(), ZERO)
     reserve_months = get_settings().cash_reserve_months
     reserve = _avg_monthly_expenses(session, business.id, as_of) * reserve_months
@@ -95,7 +103,7 @@ def affordability(session: Session, business: Business, amount, purpose: str = "
     elif amount <= cash - committed:
         verdict, reason = "risky", f"Would eat into the {reserve_months}-month expense reserve."
     else:
-        verdict, reason = "not_affordable", "Would leave too little cash to pay GST, TDS and vendor bills."
+        verdict, reason = "not_affordable", "Would leave too little cash for dues already committed."
     return {
         "purpose": purpose,
         "amount": amount,

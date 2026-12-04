@@ -221,6 +221,11 @@ def test_snapshot_and_affordability(session, business, local_customer, interstat
     assert ok["verdict"] == "affordable" and ok["free_cash"] == D("392666.66")
     assert insights.affordability(session, business, "400000", as_of=date(2026, 12, 16))["verdict"] == "risky"
     assert insights.affordability(session, business, "430000", as_of=date(2026, 12, 16))["verdict"] == "not_affordable"
+    with pytest.raises(FinanceError, match="positive"):
+        insights.affordability(session, business, "-5")
+    promised = insights.affordability(session, business, "300000", as_of=date(2026, 12, 16),
+                                      other_commitments={"live_campaign_budgets": D("100000")})
+    assert promised["verdict"] == "risky" and promised["total_committed"] == D("115000.00")
 
 
 def test_send_invoice_requires_human_token(session, business, local_customer):
