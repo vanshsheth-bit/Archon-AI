@@ -1,6 +1,7 @@
 """Marketing insights for the CEO agent and cross-department finance affordability checks."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,15 +13,36 @@ from archon.marketing import brand, metrics
 from archon.marketing.models import Campaign, CampaignMetric, CampaignStatus, Offer
 
 
+LIVE_STATUSES = (CampaignStatus.ACTIVE.value, CampaignStatus.PAUSED.value)
+
+
+def remaining_budget(campaign: Campaign) -> Decimal:
+    """Budget not yet spent. Spent rupees are already out of cash (see campaigns.record_metrics)."""
+    spent = sum((r.spend for r in campaign.metrics), ZERO)
+    return max(campaign.budget - spent, ZERO)
+
+
+def committed_campaign_budgets(session: Session, business_id: int, exclude_campaign_id: int | None = None) -> Decimal:
+    """Unspent budget of active and paused campaigns: cash Marketing has already promised away."""
+    live = session.scalars(
+        select(Campaign).where(Campaign.business_id == business_id, Campaign.status.in_(LIVE_STATUSES))
+    )
+    return sum((remaining_budget(c) for c in live if c.id != exclude_campaign_id), ZERO)
+
+
 def plan_campaign_budget(
     session: Session,
     business: Business,
     amount,
     purpose: str = "Marketing campaign",
     as_of: date | None = None,
+    exclude_campaign_id: int | None = None,
 ) -> dict:
-    """Delegate spend feasibility to Finance so Marketing never proposes unaffordable budgets."""
-    return finance_insights.affordability(session, business, amount, purpose, as_of)
+    """Delegate spend feasibility to Finance, counting budgets already promised to live campaigns."""
+    committed = committed_campaign_budgets(session, business.id, exclude_campaign_id)
+    return finance_insights.affordability(
+        session, business, amount, purpose, as_of, other_commitments={"live_campaign_budgets": committed}
+    )
 
 
 def channel_breakdown(

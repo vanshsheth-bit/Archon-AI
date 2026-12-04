@@ -10,7 +10,7 @@ affordability check.
 ```bash
 uv sync                                   # Python 3.10+
 cp .env.example .env                      # add LLM_API_KEY (Groq) for the chat agent
-uv run pytest                             # 48 tests
+uv run pytest                             # 64 tests (finance + marketing)
 uv run python scripts/demo.py             # seeds var/demo.db, writes an invoice PDF + outbox email
 uv run uvicorn main:app --reload          # API docs at http://127.0.0.1:8000/docs
 ```
@@ -95,6 +95,20 @@ call `insights.snapshot()` / `insights.affordability()` directly or over REST, r
 through the LLM. Anything the finance agent wants to send comes back in `approval_sink` /
 `pending_approvals`. The WhatsApp layer shows the `summary` to the owner and calls approve with the
 `token` when they reply "confirm".
+
+## Marketing department (`/api/v1/marketing`)
+
+Campaigns, channel-checked copy (WhatsApp, Instagram, Facebook, LinkedIn, Google Ads, email; never
+PDFs), owner-confirmed offers and KPIs (CTR, CPC, CPL, CPA, ROAS, ROI). How it stays consistent with
+Finance:
+
+- **Budgets:** launches ask Finance about the campaign's unspent budget, counting cash already
+  promised to other live campaigns. A `not_affordable` verdict blocks the launch, and it is checked
+  again at approval time.
+- **Ad spend:** each day's spend recorded on a campaign posts to Marketing & Advertising (5040) from
+  bank, so cash, P&L and runway include it. Re-recording a day reverses the old entry first. Don't
+  also enter the ad platform's bill as a finance expense, or it will be counted twice.
+- **Offers:** expired offers are hidden from the agent, and new offers need owner confirmation.
 
 ## Differences from the PRD, on purpose
 

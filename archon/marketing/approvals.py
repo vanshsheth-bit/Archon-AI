@@ -9,16 +9,16 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from archon.core.config import get_settings
-from archon.finance import insights as finance_insights
 from archon.finance.models import ApprovalStatus, Business
-from archon.finance.money import ZERO, inr
-from archon.marketing import brand, campaigns, dispatch
+from archon.finance.money import ZERO, inr, q
+from archon.finance.serialize import json_safe
+from archon.marketing import brand, campaigns, dispatch, insights
 from archon.marketing.errors import ApprovalError, MarketingError, NotFound
 from archon.marketing.models import Campaign, ContentAsset, MarketingPendingAction
 
@@ -60,11 +60,10 @@ def request_campaign_launch(
     if campaign.status not in ("draft", "paused"):
         raise MarketingError(f"Campaign is {campaign.status}; cannot request launch")
     affordability_note = "no paid ad spend"
-    if campaign.budget > ZERO:
-        check = finance_insights.affordability(session, business, campaign.budget, f"Launch {campaign.name}")
-        campaign.affordability_verdict = check["verdict"]
+    check = _affordability_gate(session, business, campaign)
+    if check:
         affordability_note = (
-            f"budget INR {inr(campaign.budget)} (Finance verdict: {check['verdict']}, "
+            f"remaining budget INR {inr(check['amount'])} (Finance verdict: {check['verdict']}, "
             f"free cash after spend INR {inr(check['free_cash_after_spend'])})"
         )
     summary = (
@@ -110,8 +109,48 @@ def request_brand_update(
     return _create(session, business, "update_brand_profile", clean, summary)
 
 
+def request_offer(session: Session, business: Business, **fields) -> tuple[MarketingPendingAction, str]:
+    """Prices and promo codes reach customers, so a new offer needs the owner's confirmation."""
+    if fields.get("price") is not None and q(fields["price"]) < ZERO:
+        raise MarketingError("Offer price cannot be negative")
+    clean = {k: v for k, v in fields.items() if v not in (None, "")}
+    deal = f" ({clean['discount_text']})" if clean.get("discount_text") else ""
+    code = f", code {clean['promo_code']}" if clean.get("promo_code") else ""
+    until = f", valid until {clean['valid_until']}" if clean.get("valid_until") else ""
+    summary = f"Add offer '{clean['name']}' at INR {inr(clean.get('price', ZERO))}{deal}{code}{until}."
+    return _create(session, business, "create_offer", json_safe(clean), summary)
+
+
+def _exec_create_offer(session: Session, business: Business, payload: dict) -> dict:
+    data = dict(payload)
+    if data.get("valid_until"):
+        data["valid_until"] = date.fromisoformat(data["valid_until"])
+    offer = brand.create_offer(session, business.id, **data)
+    return {"offer_id": offer.id, "name": offer.name, "price": str(offer.price)}
+
+
+def _affordability_gate(session: Session, business: Business, campaign: Campaign) -> dict | None:
+    """Ask Finance about the campaign's unspent budget; refuse anything it calls not_affordable."""
+    remaining = insights.remaining_budget(campaign)
+    if remaining <= ZERO:
+        return None
+    check = insights.plan_campaign_budget(
+        session, business, remaining, f"Launch {campaign.name}", exclude_campaign_id=campaign.id
+    )
+    campaign.affordability_verdict = check["verdict"]
+    if check["verdict"] == "not_affordable":
+        raise MarketingError(
+            f"Finance says INR {inr(remaining)} for '{campaign.name}' is not affordable "
+            f"(free cash INR {inr(check['free_cash'])} after dues, reserve and live campaigns). "
+            "Lower the budget or add funds first."
+        )
+    return check
+
+
 def _exec_launch_campaign(session: Session, business: Business, payload: dict) -> dict:
     campaign = campaigns.get_campaign(session, business.id, payload["campaign_id"])
+    # Cash may have changed since the request was made, so Finance is asked again at approval time.
+    _affordability_gate(session, business, campaign)
     campaigns.activate_campaign(session, campaign)
     return {"campaign_id": campaign.id, "name": campaign.name, "status": campaign.status}
 
@@ -132,6 +171,7 @@ HANDLERS: dict[str, Callable[[Session, Business, dict], dict]] = {
     "launch_campaign": _exec_launch_campaign,
     "publish_content": _exec_publish_content,
     "update_brand_profile": _exec_update_brand_profile,
+    "create_offer": _exec_create_offer,
 }
 
 

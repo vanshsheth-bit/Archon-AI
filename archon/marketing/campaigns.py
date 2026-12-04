@@ -5,10 +5,10 @@ import datetime as dt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from archon.finance import insights as finance_insights
-from archon.finance.models import Business
+from archon.finance import ledger
+from archon.finance.models import Business, JournalEntry
 from archon.finance.money import ZERO, q
-from archon.marketing import brand, metrics
+from archon.marketing import brand, insights, metrics
 from archon.marketing.errors import MarketingError, NotFound
 from archon.marketing.models import (
     AssetStatus,
@@ -46,7 +46,9 @@ def create_campaign(
     if end_date and end_date < start:
         raise MarketingError("end_date cannot be earlier than start_date")
     if offer_id is not None:
-        brand.get_offer(session, business.id, offer_id)
+        offer = brand.get_offer(session, business.id, offer_id)
+        if offer.valid_until and offer.valid_until < start:
+            raise MarketingError(f"Offer '{offer.name}' ended on {offer.valid_until}, before the campaign starts")
 
     profile = brand.get_brand_profile_or_none(session, business.id)
     base_url = landing_url or (profile.website_url if profile else None)
@@ -58,7 +60,7 @@ def create_campaign(
 
     verdict = None
     if budget_d > ZERO:
-        verdict = finance_insights.affordability(session, business, budget_d, f"Campaign: {name}")["verdict"]
+        verdict = insights.plan_campaign_budget(session, business, budget_d, f"Campaign: {name}")["verdict"]
 
     campaign = Campaign(
         business_id=business.id,
@@ -226,8 +228,8 @@ def record_metrics(
         select(CampaignMetric).where(CampaignMetric.campaign_id == campaign.id, CampaignMetric.date == day)
     )
     if row is None:
-        row = CampaignMetric(business_id=business_id, campaign_id=campaign.id, date=day)
-        session.add(row)
+        row = CampaignMetric(business_id=business_id, date=day)
+        campaign.metrics.append(row)  # keeps an already-loaded campaign.metrics in sync
     row.impressions = impressions
     row.clicks = clicks
     row.leads = leads
@@ -235,7 +237,51 @@ def record_metrics(
     row.spend = q(spend)
     row.revenue_attributed = q(revenue_attributed)
     session.flush()
+    _book_ad_spend(session, campaign, row)
     return row
+
+
+AD_SPEND_SOURCE = "ad_spend"
+
+
+def _book_ad_spend(session: Session, campaign: Campaign, row: CampaignMetric) -> None:
+    """Mirror the day's ad spend into Finance's books (Marketing & Advertising, paid from bank),
+    so cash, P&L and affordability see it. Spend is taken as charged; no GST credit is claimed.
+
+    Re-recording a day replaces its figures, so the earlier entry is reversed before the new one posts.
+    """
+    previous = session.scalar(
+        select(JournalEntry)
+        .where(
+            JournalEntry.business_id == row.business_id,
+            JournalEntry.source_type == AD_SPEND_SOURCE,
+            JournalEntry.source_id == str(row.id),
+        )
+        .order_by(JournalEntry.id.desc())
+    )
+    if previous is not None:
+        reversed_already = session.scalar(
+            select(JournalEntry.id).where(
+                JournalEntry.source_type == "reversal", JournalEntry.source_id == str(previous.id)
+            )
+        )
+        if reversed_already is not None:
+            previous = None
+    booked = sum((line.debit for line in previous.lines), ZERO) if previous else ZERO
+    if booked == row.spend:
+        return
+    if previous is not None:
+        ledger.reverse(session, previous, row.date, f"Correction: ad spend {campaign.name} {row.date}")
+    if row.spend > ZERO:
+        ledger.post(
+            session,
+            row.business_id,
+            row.date,
+            f"Ad spend: {campaign.name} ({campaign.channel})",
+            AD_SPEND_SOURCE,
+            row.id,
+            [(ledger.EXPENSE_ACCOUNTS["marketing"][0], row.spend, ZERO), (ledger.BANK, ZERO, row.spend)],
+        )
 
 
 def campaign_performance(session: Session, business_id: int, campaign_id: int) -> dict:

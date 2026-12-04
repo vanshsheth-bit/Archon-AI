@@ -13,6 +13,7 @@ from langchain_core.tools import tool
 from sqlalchemy.orm import Session
 
 from archon.core.db import session_scope
+from archon.finance.errors import FinanceError
 from archon.finance.models import Business
 from archon.finance.money import D
 from archon.finance.serialize import json_safe
@@ -36,7 +37,7 @@ def _run(config: RunnableConfig, fn: Callable[[Session, Business], object]):
         with session_scope() as session:
             business = brand.get_business(session, config["configurable"]["business_id"])
             return json_safe(fn(session, business))
-    except MarketingError as exc:
+    except (MarketingError, FinanceError) as exc:  # Finance raises its own errors on affordability/ledger checks
         return {"error": str(exc)}
 
 
@@ -112,7 +113,7 @@ def propose_brand_update(
 
 
 @tool
-def add_offer(
+def propose_offer(
     name: str,
     price: float,
     config: RunnableConfig,
@@ -121,20 +122,18 @@ def add_offer(
     promo_code: str | None = None,
     valid_until: str | None = None,
 ) -> dict:
-    """Save a verified product/service offer so campaign copy uses exact owner-approved pricing."""
-    return _run(
+    """Ask the owner to confirm a new product/service offer (price, discount, promo code) before it can be used."""
+    return _request(
         config,
-        lambda s, b: serialize.offer(
-            brand.create_offer(
-                s,
-                b.id,
-                name=name,
-                price=D(price),
-                description=description,
-                discount_text=discount_text,
-                promo_code=promo_code,
-                valid_until=_date(valid_until),
-            )
+        lambda s, b: approvals.request_offer(
+            s,
+            b,
+            name=name,
+            price=D(price),
+            description=description,
+            discount_text=discount_text,
+            promo_code=promo_code,
+            valid_until=_date(valid_until),
         ),
     )
 
@@ -314,7 +313,7 @@ TOOLS = [
     check_campaign_affordability,
     get_brand_and_offers,
     propose_brand_update,
-    add_offer,
+    propose_offer,
     create_campaign_draft,
     list_campaigns,
     get_campaign_performance,

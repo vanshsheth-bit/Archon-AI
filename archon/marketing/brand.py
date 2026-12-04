@@ -2,7 +2,7 @@
 
 import datetime as dt
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from archon.finance.models import Business
@@ -105,8 +105,12 @@ def get_offer(session: Session, business_id: int, offer_id: int) -> Offer:
     return offer
 
 
-def list_offers(session: Session, business_id: int, *, active_only: bool = False) -> list[Offer]:
+def list_offers(
+    session: Session, business_id: int, *, active_only: bool = False, as_of: dt.date | None = None
+) -> list[Offer]:
+    """`active_only` also drops offers whose valid_until has passed, so the agent never promotes them."""
     stmt = select(Offer).where(Offer.business_id == business_id).order_by(Offer.id.desc())
     if active_only:
-        stmt = stmt.where(Offer.is_active.is_(True))
+        today = as_of or dt.date.today()
+        stmt = stmt.where(Offer.is_active.is_(True), or_(Offer.valid_until.is_(None), Offer.valid_until >= today))
     return list(session.scalars(stmt))

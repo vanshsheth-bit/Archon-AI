@@ -17,6 +17,7 @@ CASH_ACCOUNTS = (ledger.CASH, ledger.BANK)
 CASH_FLOW_LINES = {
     "payment": "Receipts from customers",
     "expense": "Payments for expenses",
+    "ad_spend": "Payments for expenses",
     "expense_payment": "Payments to vendors",
     "gst_settlement": "GST paid",
     "tds_deposit": "TDS deposited",
