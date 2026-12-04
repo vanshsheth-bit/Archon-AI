@@ -1,0 +1,122 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 1.4cm; }
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; color: #222; }
+  h1 { font-size: 15pt; margin: 0 0 2pt 0; }
+  .title { font-size: 12pt; font-weight: bold; text-align: right; color: #1f4e79; }
+  .draft { color: #b00020; }
+  .muted { color: #666; }
+  table { width: 100%; border-collapse: collapse; }
+  .box td { vertical-align: top; padding: 4pt; }
+  .items th { background: #1f4e79; color: #fff; padding: 4pt 3pt; font-size: 8pt; text-align: left; }
+  .items td { border-bottom: 0.5pt solid #ccc; padding: 4pt 3pt; font-size: 8pt; }
+  .num { text-align: right; }
+  .totals td { padding: 3pt; }
+  .grand td { font-weight: bold; font-size: 10pt; border-top: 1pt solid #1f4e79; }
+  .section { margin-top: 10pt; }
+</style>
+</head>
+<body>
+<table class="box">
+  <tr>
+    <td width="60%">
+      <h1>{{ business.name }}</h1>
+      <div>{{ business.address | nl2br }}</div>
+      {% if business.gstin %}<div><b>GSTIN:</b> {{ business.gstin }}</div>{% endif %}
+      <div><b>State:</b> {{ states[business.state_code] }} ({{ business.state_code }})</div>
+      {% if business.email %}<div>{{ business.email }}{% if business.phone %} | {{ business.phone }}{% endif %}</div>{% endif %}
+    </td>
+    <td width="40%">
+      <div class="title">{{ "TAX INVOICE" if business.gstin else "BILL OF SUPPLY" }}</div>
+      {% if invoice.status == "draft" %}<div class="title draft">DRAFT - NOT A VALID INVOICE</div>{% endif %}
+      <table>
+        <tr><td class="muted">Invoice No.</td><td class="num"><b>{{ invoice.number or "(assigned on issue)" }}</b></td></tr>
+        <tr><td class="muted">Invoice Date</td><td class="num">{{ invoice.issue_date.strftime("%d-%m-%Y") }}</td></tr>
+        <tr><td class="muted">Due Date</td><td class="num">{{ invoice.due_date.strftime("%d-%m-%Y") }}</td></tr>
+        <tr><td class="muted">Place of Supply</td><td class="num">{{ states[invoice.place_of_supply] }} ({{ invoice.place_of_supply }})</td></tr>
+        <tr><td class="muted">Reverse Charge</td><td class="num">No</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="box section">
+  <tr><td>
+    <div class="muted">BILL TO</div>
+    <b>{{ customer.name }}</b><br>
+    {% if customer.address %}{{ customer.address | nl2br }}<br>{% endif %}
+    {% if customer.gstin %}GSTIN: {{ customer.gstin }}<br>{% endif %}
+    {% if customer.state_code %}State: {{ states[customer.state_code] }} ({{ customer.state_code }}){% endif %}
+  </td></tr>
+</table>
+
+<table class="items section">
+  <tr>
+    <th width="3%">#</th><th width="21%">Description</th><th width="8%">HSN/SAC</th>
+    <th width="8%" class="num">Qty</th><th width="10%" class="num">Rate</th><th width="7%" class="num">Disc.</th>
+    <th width="11%" class="num">Taxable</th><th width="5%" class="num">GST %</th>
+    {% if invoice.is_inter_state %}<th width="16%" class="num">IGST</th>{% else %}<th width="8%" class="num">CGST</th><th width="8%" class="num">{{ sgst_label }}</th>{% endif %}
+    <th width="11%" class="num">Amount</th>
+  </tr>
+  {% for line in invoice.lines %}
+  <tr>
+    <td>{{ loop.index }}</td>
+    <td>{{ line.description }}</td>
+    <td>{{ line.hsn_code }}</td>
+    <td class="num">{{ line.quantity.normalize() }} {{ line.unit }}</td>
+    <td class="num">{{ inr(line.unit_price) }}</td>
+    <td class="num">{{ inr(line.discount) }}</td>
+    <td class="num">{{ inr(line.taxable_value) }}</td>
+    <td class="num">{{ line.gst_rate.normalize() }}</td>
+    {% if invoice.is_inter_state %}<td class="num">{{ inr(line.igst) }}</td>{% else %}<td class="num">{{ inr(line.cgst) }}</td><td class="num">{{ inr(line.sgst) }}</td>{% endif %}
+    <td class="num">{{ inr(line.total) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<table class="section">
+  <tr>
+    <td width="55%" style="vertical-align: top;">
+      <div class="muted">Amount in words</div>
+      <b>{{ words }}</b>
+      {% if business.bank_details %}
+      <div class="section muted">Bank details</div>
+      <div>{{ business.bank_details | nl2br }}</div>
+      {% endif %}
+      {% if invoice.notes %}
+      <div class="section muted">Notes</div>
+      <div>{{ invoice.notes }}</div>
+      {% endif %}
+    </td>
+    <td width="45%" style="vertical-align: top;">
+      <table class="totals">
+        <tr><td>Taxable value</td><td class="num">Rs. {{ inr(invoice.taxable_total) }}</td></tr>
+        {% if invoice.is_inter_state %}
+        <tr><td>IGST</td><td class="num">Rs. {{ inr(invoice.igst_total) }}</td></tr>
+        {% else %}
+        <tr><td>CGST</td><td class="num">Rs. {{ inr(invoice.cgst_total) }}</td></tr>
+        <tr><td>{{ sgst_label }}</td><td class="num">Rs. {{ inr(invoice.sgst_total) }}</td></tr>
+        {% endif %}
+        {% if invoice.round_off %}<tr><td>Round off</td><td class="num">{{ inr(invoice.round_off) }}</td></tr>{% endif %}
+        <tr class="grand"><td>Total</td><td class="num">Rs. {{ inr(invoice.grand_total) }}</td></tr>
+        {% if invoice.amount_paid or invoice.tds_deducted %}
+        <tr><td>Received</td><td class="num">Rs. {{ inr(invoice.amount_paid) }}</td></tr>
+        {% if invoice.tds_deducted %}<tr><td>TDS deducted by you</td><td class="num">Rs. {{ inr(invoice.tds_deducted) }}</td></tr>{% endif %}
+        <tr><td><b>Balance due</b></td><td class="num"><b>Rs. {{ inr(invoice.balance_due) }}</b></td></tr>
+        {% endif %}
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table class="section">
+  <tr>
+    <td class="muted" width="60%">This is a computer-generated invoice.</td>
+    <td class="num" width="40%">For <b>{{ business.name }}</b><br><br><br>Authorised Signatory</td>
+  </tr>
+</table>
+</body>
+</html>
