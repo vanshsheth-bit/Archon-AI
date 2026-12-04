@@ -14,7 +14,8 @@ class Settings(BaseSettings):
 
     # LiteLLM model string; point llm_api_base at a LiteLLM proxy to hot-swap models at runtime.
     finance_model: str = "groq/openai/gpt-oss-120b"
-    # Key for the provider in finance_model (a Groq key by default).
+    marketing_model: str = "groq/openai/gpt-oss-120b"
+    # Key for the provider in finance_model / marketing_model (a Groq key by default).
     llm_api_key: str | None = None
     llm_api_base: str | None = None
 
@@ -25,6 +26,7 @@ class Settings(BaseSettings):
     pdf_dir: Path = Path("var/invoices")
     email_backend: Literal["outbox", "smtp", "gmail"] = "outbox"
     outbox_dir: Path = Path("var/outbox")
+    marketing_outbox_dir: Path = Path("var/marketing_outbox")
     email_from: str = "accounts@example.com"
     smtp_host: str | None = None
     smtp_port: int = 587

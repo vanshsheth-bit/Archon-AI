@@ -78,6 +78,7 @@ def configure(url: str | None = None) -> Engine:
         _sqlite_fixups(_engine)
 
     import archon.finance.models  # noqa: F401  register tables
+    import archon.marketing.models  # noqa: F401  register tables
 
     Base.metadata.create_all(_engine)
     SessionLocal.configure(bind=_engine)

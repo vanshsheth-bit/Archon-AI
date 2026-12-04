@@ -16,6 +16,7 @@ def isolated(tmp_path, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "pdf_dir", tmp_path / "invoices")
     monkeypatch.setattr(settings, "outbox_dir", tmp_path / "outbox")
+    monkeypatch.setattr(settings, "marketing_outbox_dir", tmp_path / "marketing_outbox")
     monkeypatch.setattr(settings, "email_backend", "outbox")
     monkeypatch.setattr(settings, "api_key", None)
     db.configure("sqlite://")
